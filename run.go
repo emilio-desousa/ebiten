@@ -207,6 +207,32 @@ func Init() error {
 	return ui.Init()
 }
 
+// SetOffscreen makes Ebitengine run without a window: there is no window, no
+// display connection and no application instance (no Dock icon or menu bar on
+// macOS). Frames are drawn into an offscreen texture, so a game can still
+// render images and read their pixels back, for example to take screenshots.
+//
+// width and height, in device-independent pixels, are the initial window
+// size; SetWindowSize changes the size later frames are laid out with, and
+// SetWindowPosition and WindowPosition only record a position. The only
+// monitor is a synthetic one of that size with the given device scale factor,
+// so the result does not depend on the monitors attached. The game is always
+// focused and receives no input. In FPSModeVsyncOffMinimum a frame runs only
+// when ScheduleFrame is called; FPSModeVsyncOn runs frames at 60 Hz.
+//
+// SetOffscreen is available on macOS, with Metal, and on Linux and the BSDs,
+// with OpenGL. There, it needs no X or Wayland server, but needs libEGL with
+// Mesa's surfaceless platform (EGL_MESA_platform_surfaceless); without a GPU,
+// Mesa renders in software. On other platforms Init returns an error after
+// SetOffscreen.
+//
+// SetOffscreen must be called on the main thread, before Init and any other
+// function that initializes Ebitengine. It panics otherwise, or if an argument
+// is not positive.
+func SetOffscreen(width, height int, deviceScaleFactor float64) {
+	ui.SetOffscreen(width, height, deviceScaleFactor)
+}
+
 // RunGame starts the main loop and runs the game.
 // game's Update function is called every tick to update the game logic.
 // game's Draw function is called every frame to draw the screen.

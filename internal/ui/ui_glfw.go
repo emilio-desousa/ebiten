@@ -128,6 +128,10 @@ type userInterfaceImpl struct {
 	pollingEvents        bool
 	nestedTickInProgress bool
 
+	// offscreen is non-nil when SetOffscreen was called. Such a user
+	// interface never touches GLFW: see ui_offscreen_glfw.go.
+	offscreen *offscreenState
+
 	m sync.RWMutex
 }
 
@@ -162,6 +166,11 @@ func (u *UserInterface) init() error {
 		lastMonitorID:            -1,
 	}
 	u.iwindow.ui = u
+
+	if theOffscreenOptions != nil {
+		u.initOffscreen(theOffscreenOptions)
+		return nil
+	}
 
 	if err := u.initializePlatform(); err != nil {
 		return err
@@ -624,6 +633,10 @@ func (u *UserInterface) FPSMode() FPSModeType {
 }
 
 func (u *UserInterface) ScheduleFrame() {
+	if u.offscreen != nil {
+		u.offscreen.scheduleFrame()
+		return
+	}
 	if !u.isRunning() {
 		return
 	}
@@ -937,6 +950,10 @@ event:
 }
 
 func (u *UserInterface) initOnMainThread(options *RunOptions) error {
+	if u.offscreen != nil {
+		return u.initOffscreenOnMainThread(options)
+	}
+
 	if err := glfw.WindowHint(glfw.AutoIconify, glfw.False); err != nil {
 		return err
 	}
@@ -1355,6 +1372,10 @@ func (u *UserInterface) update() (float64, float64, error) {
 }
 
 func (u *UserInterface) loopGame() (ferr error) {
+	if u.offscreen != nil {
+		return u.loopOffscreenGame()
+	}
+
 	defer func() {
 		graphicscommand.Terminate()
 		u.mainThread.Call(func() {
@@ -1733,6 +1754,9 @@ func (u *UserInterface) readInputState(inputState *InputState) {
 func (u *UserInterface) Window() Window {
 	if microsoftgdk.IsXbox() {
 		return &nullWindow{}
+	}
+	if u.offscreen != nil {
+		return &u.offscreen.window
 	}
 	return &u.iwindow
 }

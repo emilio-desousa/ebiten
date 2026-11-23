@@ -95,6 +95,9 @@ func (c *defaultContext) init() error {
 }
 
 func (c *defaultContext) getProcAddress(name string) (uintptr, error) {
+	if eglGetProcAddress != 0 {
+		return getProcAddressEGL(name), nil
+	}
 	if c.isES {
 		return getProcAddressGLES(name), nil
 	}

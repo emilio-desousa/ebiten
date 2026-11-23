@@ -91,7 +91,48 @@ var (
 	theUI     *UserInterface
 	theUIErr  error
 	theUIOnce sync.Once
+
+	// initStarted and theOffscreenOptions are written on the main thread
+	// before the user interface exists, and read by newUserInterface.
+	initStarted         int32
+	theOffscreenOptions *offscreenOptions
 )
+
+// ErrOffscreenUnsupported is returned by Init when SetOffscreen was called on
+// a platform without a windowless mode.
+var ErrOffscreenUnsupported = errors.New("ui: offscreen mode is not supported on this platform")
+
+type offscreenOptions struct {
+	width             int
+	height            int
+	deviceScaleFactor float64
+}
+
+// SetOffscreen makes Init create a user interface without a window, a
+// display connection or an application instance: frames are drawn into an
+// offscreen texture, input is always empty and the only monitor is a
+// synthetic one of the given size and scale. width and height, in
+// device-independent pixels, are the initial window size.
+//
+// SetOffscreen panics if Init already ran, or if an argument is not
+// positive. Init returns ErrOffscreenUnsupported on platforms without a
+// windowless mode: macOS has one with Metal, and Linux and the BSDs with
+// OpenGL through Mesa's EGL.
+//
+// SetOffscreen must be called from the main thread.
+func SetOffscreen(width, height int, deviceScaleFactor float64) {
+	if atomic.LoadInt32(&initStarted) != 0 {
+		panic("ui: SetOffscreen must be called before the user interface is initialized")
+	}
+	if width <= 0 || height <= 0 || deviceScaleFactor <= 0 {
+		panic("ui: SetOffscreen arguments must be positive")
+	}
+	theOffscreenOptions = &offscreenOptions{
+		width:             width,
+		height:            height,
+		deviceScaleFactor: deviceScaleFactor,
+	}
+}
 
 // Init creates the user interface unless it exists, and returns the error
 // that creating it failed with. A failed creation is not retried: every call
@@ -100,6 +141,7 @@ var (
 // Init must be called from the main thread.
 func Init() error {
 	theUIOnce.Do(func() {
+		atomic.StoreInt32(&initStarted, 1)
 		theUI, theUIErr = newUserInterface()
 	})
 	return theUIErr
@@ -116,6 +158,10 @@ func Get() *UserInterface {
 
 // newUserInterface must be called from the main thread.
 func newUserInterface() (*UserInterface, error) {
+	if theOffscreenOptions != nil && !offscreenSupported {
+		return nil, ErrOffscreenUnsupported
+	}
+
 	u := &UserInterface{
 		isScreenClearedEveryFrame: 1,
 		graphicsLibrary:           int32(GraphicsLibraryUnknown),

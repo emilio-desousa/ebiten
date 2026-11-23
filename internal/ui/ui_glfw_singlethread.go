@@ -27,11 +27,14 @@ import (
 )
 
 func (u *UserInterface) updateInputState() error {
+	if u.offscreen != nil {
+		return nil
+	}
 	return u.updateInputStateImpl()
 }
 
 func (u *UserInterface) KeyName(key Key) string {
-	if !u.isRunning() {
+	if !u.isRunning() || u.offscreen != nil {
 		return ""
 	}
 
@@ -76,7 +79,7 @@ func (u *UserInterface) IsFullscreen() bool {
 	if u.isTerminated() {
 		return false
 	}
-	if !u.isRunning() {
+	if !u.isRunning() || u.offscreen != nil {
 		return u.isInitFullscreen()
 	}
 	if u.isTerminated() {
@@ -94,7 +97,7 @@ func (u *UserInterface) SetWindowBackgroundBlur(radius int) {
 	if u.isTerminated() {
 		return
 	}
-	if !u.isRunning() {
+	if !u.isRunning() || u.offscreen != nil {
 		u.setInitBackgroundBlur(radius)
 		return
 	}
@@ -113,7 +116,7 @@ func (u *UserInterface) SetFullscreen(fullscreen bool) {
 	if u.isTerminated() {
 		return
 	}
-	if !u.isRunning() {
+	if !u.isRunning() || u.offscreen != nil {
 		u.setInitFullscreen(fullscreen)
 		return
 	}
@@ -139,6 +142,9 @@ func (u *UserInterface) IsFocused() bool {
 	if !u.isRunning() {
 		return false
 	}
+	if u.offscreen != nil {
+		return true
+	}
 
 	if u.isTerminated() {
 		return false
@@ -155,7 +161,7 @@ func (u *UserInterface) SetFPSMode(mode FPSModeType) {
 	if u.isTerminated() {
 		return
 	}
-	if !u.isRunning() {
+	if !u.isRunning() || u.offscreen != nil {
 		u.m.Lock()
 		defer u.m.Unlock()
 		u.fpsMode = mode
@@ -179,7 +185,7 @@ func (u *UserInterface) CursorMode() CursorMode {
 	if u.isTerminated() {
 		return 0
 	}
-	if !u.isRunning() {
+	if !u.isRunning() || u.offscreen != nil {
 		return u.getInitCursorMode()
 	}
 
@@ -211,7 +217,7 @@ func (u *UserInterface) SetCursorMode(mode CursorMode) {
 	if u.isTerminated() {
 		return
 	}
-	if !u.isRunning() {
+	if !u.isRunning() || u.offscreen != nil {
 		u.setInitCursorMode(mode)
 		return
 	}
@@ -243,7 +249,7 @@ func (u *UserInterface) SetCursorShape(shape CursorShape) {
 	if old == shape {
 		return
 	}
-	if !u.isRunning() {
+	if !u.isRunning() || u.offscreen != nil {
 		return
 	}
 	if u.isTerminated() {
@@ -314,6 +320,11 @@ func (u *UserInterface) updateGame() error {
 }
 
 func (u *UserInterface) updateIconIfNeeded() error {
+	if u.offscreen != nil {
+		u.getAndResetIconImages()
+		return nil
+	}
+
 	// In the fullscreen mode, SetIcon fails (#1578).
 	f, err := u.isFullscreen()
 	if err != nil {

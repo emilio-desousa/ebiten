@@ -76,6 +76,10 @@ type Graphics struct {
 	tmpTextures  []mtl.Texture
 	tmpVars      [][]uint32
 
+	// offscreen is set by NewOffscreenGraphics. The view then has a device
+	// but no layer, and the screen is an ordinary texture.
+	offscreen bool
+
 	pool unsafe.Pointer
 }
 
@@ -122,6 +126,19 @@ func NewGraphics() (graphicsdriver.Graphics, error) {
 			return nil, err
 		}
 	}
+	return g, nil
+}
+
+// NewOffscreenGraphics creates an implementation of graphicsdriver.Graphics
+// for Metal that never presents. The screen framebuffer is a texture that
+// nothing displays, so the driver needs neither a window nor a layer, and
+// SetWindow must not be called.
+func NewOffscreenGraphics() (graphicsdriver.Graphics, error) {
+	if systemDefaultDeviceErr != nil {
+		return nil, fmt.Errorf("metal: mtl.CreateSystemDefaultDevice failed: %w", systemDefaultDeviceErr)
+	}
+	g := &Graphics{offscreen: true}
+	g.view.device = systemDefaultDevice
 	return g, nil
 }
 
@@ -245,7 +262,7 @@ func (g *Graphics) flushIfNeeded(present bool) {
 
 	g.flushRenderCommandEncoderIfNeeded()
 
-	if present {
+	if present && !g.offscreen {
 		// This check is necessary when skipping to render the screen (SetScreenClearedEveryFrame(false)).
 		if g.screenDrawable == (ca.MetalDrawable{}) && g.cb != (mtl.CommandBuffer{}) {
 			g.screenDrawable = g.view.nextDrawable()
@@ -253,6 +270,11 @@ func (g *Graphics) flushIfNeeded(present bool) {
 		if g.screenDrawable != (ca.MetalDrawable{}) {
 			g.cb.PresentDrawable(g.screenDrawable)
 		}
+	}
+	if present && g.offscreen {
+		// Acquiring the next drawable is where completed buffers are
+		// normally reclaimed.
+		g.gcBuffers()
 	}
 
 	g.cb.Commit()
@@ -314,6 +336,30 @@ func (g *Graphics) NewImage(width, height int) (graphicsdriver.Image, error) {
 }
 
 func (g *Graphics) NewScreenFramebufferImage(width, height int) (graphicsdriver.Image, error) {
+	if g.offscreen {
+		g.checkSize(width, height)
+		// The screen's internal size is its size, so the texture is not
+		// rounded up as NewImage does.
+		t := g.view.getMTLDevice().MakeTexture(mtl.TextureDescriptor{
+			TextureType: mtl.TextureType2D,
+			PixelFormat: mtl.PixelFormatRGBA8UNorm,
+			Width:       width,
+			Height:      height,
+			StorageMode: storageMode,
+			Usage:       mtl.TextureUsageShaderRead | mtl.TextureUsageRenderTarget,
+		})
+		i := &Image{
+			id:       g.genNextImageID(),
+			graphics: g,
+			width:    width,
+			height:   height,
+			screen:   true,
+			texture:  t,
+		}
+		g.addImage(i)
+		return i, nil
+	}
+
 	g.view.setDrawableSize(width, height)
 	i := &Image{
 		id:       g.genNextImageID(),
@@ -407,7 +453,7 @@ func (g *Graphics) Initialize() error {
 			return err
 		}
 	}
-	if g.transparent {
+	if g.transparent && !g.offscreen {
 		g.view.ml.SetOpaque(false)
 	}
 
@@ -560,26 +606,26 @@ func (g *Graphics) draw(dst *Image, dstRegions []graphicsdriver.DstRegion, srcs 
 	)
 	switch fillRule {
 	case graphicsdriver.FillAll:
-		s, err := shader.RenderPipelineState(&g.view, blend, noStencil, dst.screen)
+		s, err := shader.RenderPipelineState(&g.view, blend, noStencil, dst.isDrawable())
 		if err != nil {
 			return err
 		}
 		noStencilRpss = s
 	case graphicsdriver.NonZero:
-		s, err := shader.RenderPipelineState(&g.view, blend, incrementStencil, dst.screen)
+		s, err := shader.RenderPipelineState(&g.view, blend, incrementStencil, dst.isDrawable())
 		if err != nil {
 			return err
 		}
 		incrementStencilRpss = s
 	case graphicsdriver.EvenOdd:
-		s, err := shader.RenderPipelineState(&g.view, blend, invertStencil, dst.screen)
+		s, err := shader.RenderPipelineState(&g.view, blend, invertStencil, dst.isDrawable())
 		if err != nil {
 			return err
 		}
 		invertStencilRpss = s
 	}
 	if fillRule != graphicsdriver.FillAll {
-		s, err := shader.RenderPipelineState(&g.view, blend, drawWithStencil, dst.screen)
+		s, err := shader.RenderPipelineState(&g.view, blend, drawWithStencil, dst.isDrawable())
 		if err != nil {
 			return err
 		}
@@ -627,7 +673,7 @@ func (g *Graphics) DrawTriangles(dstID graphicsdriver.ImageID, srcIDs [graphics.
 
 	dst := g.images[dstID]
 
-	if dst.screen {
+	if dst.isDrawable() {
 		g.view.update()
 	}
 
@@ -705,6 +751,9 @@ func (g *Graphics) DrawTriangles(dstID graphicsdriver.ImageID, srcIDs [graphics.
 }
 
 func (g *Graphics) SetVsyncEnabled(enabled bool) {
+	if g.offscreen {
+		return
+	}
 	g.view.setDisplaySyncEnabled(enabled)
 }
 
@@ -913,7 +962,7 @@ func (i *Image) WritePixels(args []graphicsdriver.PixelsArgs) error {
 }
 
 func (i *Image) mtlTexture() mtl.Texture {
-	if i.screen {
+	if i.isDrawable() {
 		g := i.graphics
 		if g.screenDrawable == (ca.MetalDrawable{}) {
 			drawable := g.view.nextDrawable()
@@ -927,6 +976,11 @@ func (i *Image) mtlTexture() mtl.Texture {
 		return g.screenDrawable.Texture()
 	}
 	return i.texture
+}
+
+// isDrawable reports whether the image is backed by the layer's drawables.
+func (i *Image) isDrawable() bool {
+	return i.screen && !i.graphics.offscreen
 }
 
 func (i *Image) ensureStencil() {
