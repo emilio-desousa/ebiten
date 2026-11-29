@@ -213,6 +213,9 @@ func testOffscreen(t *testing.T, singleThread bool) {
 			if !ebiten.IsFocused() {
 				t.Error("IsFocused() = false; want true")
 			}
+			if !ebiten.IsWindowHovered() {
+				t.Error("IsWindowHovered() = false; want true")
+			}
 		})
 
 		t.Run("ReadPixels", func(t *testing.T) {

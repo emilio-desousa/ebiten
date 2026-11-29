@@ -60,3 +60,23 @@ func TestInputProjections(t *testing.T) {
 		t.Errorf("appendKeyEvents() = %+v, want %+v", got, wantKeys)
 	}
 }
+
+func TestIsWindowHovered(t *testing.T) {
+	theInputState.m.Lock()
+	orig := theInputState.state.CursorOutside
+	theInputState.m.Unlock()
+	defer func() {
+		theInputState.m.Lock()
+		theInputState.state.CursorOutside = orig
+		theInputState.m.Unlock()
+	}()
+
+	for _, outside := range []bool{false, true} {
+		theInputState.m.Lock()
+		theInputState.state.CursorOutside = outside
+		theInputState.m.Unlock()
+		if got := IsWindowHovered(); got == outside {
+			t.Errorf("IsWindowHovered() = %v with the cursor outside = %v", got, outside)
+		}
+	}
+}

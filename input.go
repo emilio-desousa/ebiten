@@ -650,6 +650,12 @@ func (i *inputState) windowBeingClosed() bool {
 	return i.state.WindowBeingClosed
 }
 
+func (i *inputState) cursorOutside() bool {
+	i.m.Lock()
+	defer i.m.Unlock()
+	return i.state.CursorOutside
+}
+
 func (i *inputState) droppedFiles() fs.FS {
 	i.m.Lock()
 	defer i.m.Unlock()

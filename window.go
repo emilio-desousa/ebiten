@@ -336,6 +336,23 @@ func IsWindowBeingClosed() bool {
 	return theInputState.windowBeingClosed()
 }
 
+// IsWindowHovered reports whether the cursor is over the window's content
+// area at the time Update is called, with no other window covering the
+// window there. CursorPosition does not tell: it follows the cursor over
+// other windows on most platforms, and goes stale on those that lose track
+// of it there, as Xwayland does over the windows of Wayland clients. Do not
+// rely on CursorPosition while IsWindowHovered is false, unless a mouse
+// button pressed on the window is still held: the window keeps the cursor
+// until the button is released.
+//
+// IsWindowHovered always returns true if the platform is not a desktop,
+// and in an offscreen program, which has no cursor of its own.
+//
+// IsWindowHovered is concurrent-safe.
+func IsWindowHovered() bool {
+	return !theInputState.cursorOutside()
+}
+
 // SetWindowClosingHandled sets whether the window closing is handled or not on desktops. The default state is false.
 //
 // If the window closing is handled, the window is not closed immediately and

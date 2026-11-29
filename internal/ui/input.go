@@ -136,6 +136,13 @@ type InputState struct {
 	// and CursorY. They hold the release position once Dragging is false.
 	DragX, DragY float64
 	Dragging     bool
+	// CursorOutside reports that the cursor is not over the window: it is
+	// outside the window, or another window covers the window where it
+	// is. CursorX and CursorY do not tell: they follow the cursor over
+	// other windows on most platforms, and go stale on those that lose
+	// track of it there, as Xwayland does over the windows of Wayland
+	// clients. Platforms that cannot tell leave it false.
+	CursorOutside bool
 }
 
 func (i *InputState) copyAndReset(dst *InputState) {
@@ -153,6 +160,7 @@ func (i *InputState) copyAndReset(dst *InputState) {
 	dst.DragX = i.DragX
 	dst.DragY = i.DragY
 	dst.Dragging = i.Dragging
+	dst.CursorOutside = i.CursorOutside
 
 	// Reset the members that are updated by deltas, rather than absolute values.
 	i.WheelX = 0

@@ -93,6 +93,18 @@ func (u *UserInterface) updateInputStateImpl() error {
 		s = m.DeviceScaleFactor()
 	}
 
+	// The cursor position does not tell whether the cursor is over this
+	// window: it follows the cursor over a window that covers this one,
+	// or goes stale there. Only the window system can tell. Ask it before
+	// the position, so that a cursor arriving in between is still outside
+	// for this frame, where its position does not count, rather than on
+	// the window at the position it had before.
+	hovered, err := u.window.GetAttrib(glfw.Hovered)
+	if err != nil {
+		return err
+	}
+	u.inputState.CursorOutside = hovered == glfw.False
+
 	cx, cy := u.savedCursorX, u.savedCursorY
 	defer func() {
 		u.savedCursorX = math.NaN()

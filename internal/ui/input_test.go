@@ -229,4 +229,17 @@ func TestInputStateCopyAndReset(t *testing.T) {
 	if len(dst.InputEvents) != 0 {
 		t.Fatalf("third update = %+v, want no observations", dst.InputEvents)
 	}
+
+	// Where the cursor is holds from one update to the next, unlike the
+	// observations.
+	for _, outside := range []bool{true, true, false, false} {
+		src.CursorOutside = outside
+		src.copyAndReset(&dst)
+		if dst.CursorOutside != outside {
+			t.Fatalf("CursorOutside = %v after an update with it %v", dst.CursorOutside, outside)
+		}
+		if src.CursorOutside != outside {
+			t.Fatalf("an update reset CursorOutside to %v, want it to stay %v", src.CursorOutside, outside)
+		}
+	}
 }
