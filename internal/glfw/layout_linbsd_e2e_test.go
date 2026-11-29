@@ -182,7 +182,9 @@ func startXvfb(t *testing.T) {
 	}
 
 	const display = ":99"
-	cmd := exec.Command("Xvfb", display, "-screen", "0", "640x480x24")
+	// Without -noreset the server resets once the readiness check below, its
+	// only client, disconnects, and turns away GLFW if it connects meanwhile.
+	cmd := exec.Command("Xvfb", display, "-noreset", "-screen", "0", "640x480x24")
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start Xvfb: %v", err)
 	}

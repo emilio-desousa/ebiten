@@ -7,7 +7,9 @@ package ui
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"image"
 	"io"
@@ -190,7 +192,9 @@ func TestCursorOutside(t *testing.T) {
 				// window, over other, if any.
 				otherWindow otherWindow
 				// otherCloses closes the other window once the cursor is
-				// under it.
+				// under it. The X server tells at once what the cursor is
+				// on then; a Wayland compositor may only tell its X server
+				// once the cursor moves, as sway 1.11 does.
 				otherCloses bool
 				// hidden hides the window, for good.
 				hidden bool
@@ -266,6 +270,9 @@ func TestCursorOutside(t *testing.T) {
 						}
 						closeOther()
 						closeOther = func() {}
+						if tt.otherWindow == waylandWindow {
+							d.warp(t, tt.at.Add(origin))
+						}
 					}
 
 					// The position follows the cursor wherever it is, but
@@ -375,7 +382,9 @@ func startXvfb(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer r.Close()
-	cmd := exec.Command("Xvfb", "-displayfd", "3", "-screen", "0", "1024x768x24")
+	// Without -noreset the server resets whenever its last client goes, and
+	// turns away those that connect in the meantime.
+	cmd := exec.Command("Xvfb", "-displayfd", "3", "-noreset", "-screen", "0", "1024x768x24")
 	cmd.ExtraFiles = []*os.File{w}
 	err = cmd.Start()
 	w.Close()
@@ -525,6 +534,40 @@ exec sh -c 'echo "$DISPLAY $WAYLAND_DISPLAY $SWAYSOCK" > %[3]s.tmp && mv %[3]s.t
 
 	conn, root := connectX(t)
 	warp, button := startVirtualPointer(t, filepath.Join(dir, waylandDisplay), screen)
+
+	// windowBounds returns where the window of the Wayland client with
+	// appID is on the screen, title bar included, or false if there is no
+	// such window.
+	windowBounds := func(t *testing.T, appID string) (image.Rectangle, bool) {
+		t.Helper()
+		out, err := exec.Command("swaymsg", "--socket", swaySocket, "--type", "get_tree", "--raw").Output()
+		if err != nil {
+			t.Fatalf("swaymsg --type get_tree: %v", err)
+		}
+		type rect struct{ X, Y, Width, Height int }
+		type node struct {
+			AppID         string `json:"app_id"`
+			Rect          rect
+			DecoRect      rect `json:"deco_rect"`
+			Nodes         []node
+			FloatingNodes []node `json:"floating_nodes"`
+		}
+		var root node
+		if err := json.Unmarshal(out, &root); err != nil {
+			t.Fatalf("decode the tree sway reports: %v", err)
+		}
+		nodes := []node{root}
+		for len(nodes) > 0 {
+			n := nodes[0]
+			nodes = append(nodes[1:], append(n.Nodes, n.FloatingNodes...)...)
+			if n.AppID == appID {
+				r := n.Rect
+				return image.Rect(r.X, r.Y-n.DecoRect.Height, r.X+r.Width, r.Y+r.Height), true
+			}
+		}
+		return image.Rectangle{}, false
+	}
+
 	return &desktop{
 		conn:   conn,
 		root:   root,
@@ -557,24 +600,34 @@ exec sh -c 'echo "$DISPLAY $WAYLAND_DISPLAY $SWAYSOCK" > %[3]s.tmp && mv %[3]s.t
 		},
 		mapWaylandWindow: func(t *testing.T, r image.Rectangle) func() {
 			t.Helper()
-			cmd := command("foot", "--app-id=other", "sleep", "infinity")
+			// foot sizes its window in whole cells unless told otherwise,
+			// which leaves it smaller than asked for.
+			cmd := command("foot", "--app-id=other", "--override=resize-by-cells=no", "sleep", "infinity")
 			cmd.Env = append(cmd.Env, "WAYLAND_DISPLAY="+waylandDisplay)
 			if err := cmd.Start(); err != nil {
 				t.Fatalf("start foot: %v", err)
 			}
 			msg(t, fmt.Sprintf(`[app_id="other"] resize set %d %d, move absolute position %d %d`,
 				r.Dx(), r.Dy(), r.Min.X, r.Min.Y))
+			// The client resizes its window asynchronously.
+			deadline := time.Now().Add(10 * time.Second)
+			for {
+				bounds, _ := windowBounds(t, "other")
+				if bounds == r {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("the Wayland client's window is at %v; want %v", bounds, r)
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
 			return func() {
 				_ = cmd.Process.Kill()
 				_ = cmd.Wait()
 				// sway takes the window down after its client is gone.
 				deadline := time.Now().Add(10 * time.Second)
 				for {
-					tree, err := exec.Command("swaymsg", "--socket", swaySocket, "--type", "get_tree").Output()
-					if err != nil {
-						t.Fatalf("swaymsg --type get_tree: %v", err)
-					}
-					if !strings.Contains(string(tree), `"app_id": "other"`) {
+					if _, ok := windowBounds(t, "other"); !ok {
 						return
 					}
 					if time.Now().After(deadline) {
@@ -744,12 +797,22 @@ func startWindowManager(t *testing.T, conn *xgb.Conn, root xproto.Window, comman
 		t.Skipf("%s is not installed", command[0])
 	}
 	cmd := exec.Command(command[0], command[1:]...)
+	// What the window manager prints tells why it does not start, if it
+	// does not. It is read once the window manager is gone.
+	var output bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &output, &output
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start %s: %v", command[0], err)
 	}
+	exited := make(chan struct{})
+	var exitErr error
+	go func() {
+		exitErr = cmd.Wait()
+		close(exited)
+	}()
 	t.Cleanup(func() {
 		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
+		<-exited
 	})
 
 	// A window manager redirects the requests to map root's children to
@@ -771,12 +834,24 @@ func startWindowManager(t *testing.T, conn *xgb.Conn, root xproto.Window, comman
 			t.Errorf("DestroyWindow: %v", err)
 		}
 	}()
+
+	// steps tells what became of the probe, in order, should the window
+	// manager never show it.
+	var steps []string
+	fail := func(format string, args ...interface{}) {
+		t.Helper()
+		_ = cmd.Process.Kill()
+		<-exited
+		t.Fatalf("%s %s; %s; it exited with %v and printed:\n%s", command[0], fmt.Sprintf(format, args...),
+			strings.Join(steps, ", then "), exitErr, output.String())
+	}
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		redirect, err := xproto.GetWindowAttributes(conn, root).Reply()
 		if err != nil {
 			t.Fatalf("GetWindowAttributes: %v", err)
 		}
+		step := "nothing redirected root's children"
 		if redirect.AllEventMasks&xproto.EventMaskSubstructureRedirect != 0 {
 			if err := xproto.MapWindowChecked(conn, probe).Check(); err != nil {
 				t.Fatalf("MapWindow: %v", err)
@@ -789,9 +864,30 @@ func startWindowManager(t *testing.T, conn *xgb.Conn, root xproto.Window, comman
 			if mapped.MapState == xproto.MapStateViewable {
 				return
 			}
+			tree, err := xproto.QueryTree(conn, probe).Reply()
+			if err != nil {
+				t.Fatalf("QueryTree: %v", err)
+			}
+			parent := "a frame"
+			if tree.Parent == root {
+				parent = "root"
+			}
+			state := "unmapped"
+			if mapped.MapState == xproto.MapStateUnviewable {
+				state = "mapped in a hidden window"
+			}
+			step = fmt.Sprintf("the probe was %s, a child of %s", state, parent)
+		}
+		if len(steps) == 0 || steps[len(steps)-1] != step {
+			steps = append(steps, step)
+		}
+		select {
+		case <-exited:
+			fail("exited before it showed a window")
+		default:
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("%s did not start mapping windows", command[0])
+			fail("did not start mapping windows")
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
