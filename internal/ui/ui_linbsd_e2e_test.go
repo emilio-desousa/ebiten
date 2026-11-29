@@ -95,9 +95,18 @@ func TestCursorOutside(t *testing.T) {
 		}},
 		{name: "twm", start: func(t *testing.T) *desktop {
 			// twm waits for the user to place each new window unless told
-			// otherwise.
+			// otherwise. In a UTF-8 locale it exits if a font it names is
+			// missing, and its default, variable, comes with a package that
+			// X servers only recommend, unlike fixed, which they build in.
+			config := `RandomPlacement
+TitleFont "fixed"
+ResizeFont "fixed"
+MenuFont "fixed"
+IconFont "fixed"
+IconManagerFont "fixed"
+`
 			rc := filepath.Join(t.TempDir(), "twmrc")
-			if err := os.WriteFile(rc, []byte("RandomPlacement\n"), 0o644); err != nil {
+			if err := os.WriteFile(rc, []byte(config), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			return startXvfbDesktop(t, "twm", "-f", rc)
