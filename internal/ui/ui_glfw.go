@@ -1308,7 +1308,10 @@ func (u *UserInterface) update() (float64, float64, error) {
 		}
 	}
 
-	if u.fpsMode != FPSModeVsyncOffMinimum {
+	// Until the first buffer swap shows the window, nothing is guaranteed to
+	// post an event to it: Windows sends none to a hidden window, so waiting
+	// would block before the first frame and the window would never appear.
+	if u.fpsMode != FPSModeVsyncOffMinimum || !u.bufferOnceSwapped {
 		// TODO: Updating the input can be skipped when clock.Update returns 0 (#1367).
 		u.pollingEvents = true
 		if err := glfw.PollEvents(); err != nil {
